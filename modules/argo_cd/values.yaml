@@ -1,0 +1,33 @@
+server:
+  service:
+    type: LoadBalancer
+    port: 443
+
+applications:
+  - name: example-app
+    namespace: dev
+    project: default
+    source:
+      repoURL: https://github.com/thebedcoder/goit-devops.git
+      targetRevision: main
+      path: charts/django-app
+      helm:
+        valueFiles:
+          - values.yaml
+    destination:
+      server: https://kubernetes.default.svc
+      namespace: dev
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+
+repositories:
+  - name: example-app
+    url: https://github.com/thebedcoder/goit-devops.git
+    type: git
+    username: thebedcoder
+    password:
+
+repoConfig:
+  insecure: "true"
