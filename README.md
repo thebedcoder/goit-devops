@@ -1,101 +1,70 @@
-# lesson 9
+# Підготовка
 
-## Підготовка
+## Створення DB Subnet Group, Security Group та Parameter Group
 
-Для цього завдання я розділив роботу на два окремі репозиторії:
+Оскільки мережеві ресурси для RDS і Aurora практично однакові, `DB Subnet Group` і `Security Group` формуються в окремому файлі `shared.tf`.  
+Водночас параметричні групи для кожного типу БД різні, тому вони описані окремо в:
 
-- один для застосунку, де розміщується Jenkins pipeline
-- інший для інфраструктури де живуть Helm-чарти та Terraform (залишився там, де був)
+- `rds.tf` - параметри для стандартної RDS
+- `aurora.tf` - параметри для Aurora
 
-Так простіше дотримуватися умов, де Jenkinsfile має бути у застосунку, а оновлення Helm-конфігів - у репозиторії інфри.
+## Приклад використання модуля (module "rds" { ... })
 
-Також створив персональний GitHub token для автентифікації Jenkins під час пушів.
+У головному файлі `main.tf` ключовим є параметр `use_aurora`.  
+Саме він визначає, який тип СУБД буде створено: звичайний RDS instance або Aurora cluster.
 
-## Встановлення Jenkins + Terraform + Helm
+Приклад:
 
-Додав у проєкт модуль Jenkins за аналогією з тим, що було в лекції.
-У values.yaml прописав власні параметри: посилання на мій GitHub, репозиторії, гілки та налаштування Jenkins.
-
-Після цього Jenkins отримує доступ до репозиторію з застосунком і може працювати з його кодом та pipeline.
-
-## Jenkins pipeline, який збирає, пушить і оновлює Git
-
-Пайплайн знаходиться в репозиторії застосунку:
-<https://github.com/thebedcoder/goit-devops-app>
-
-Jenkins через цей pipeline:
-
-- збирає Docker-образ
-- пушить його в ECR
-- оновлює Helm values у репозиторії інфраструктури
-
-## Встановлення Argo CD + Terraform + Helm
-
-Так само додав модуль Argo CD, підлаштував values.yaml під власні GitHub-репозиторії.
-Argo CD стежить за інфраструктурним репозиторієм і підтягуватиме зміни з Helm-чартів.
-
-Після оновлення values у гіт - Argo CD автоматично робить sync у кластер.
-
-## Як працює весь CI/CD-ланцюжок
-
-Повний цикл виглядає так:
-
- 1. Я роблю push у репозиторій goit-devops-app
- 2. Jenkins автоматично стартує pipeline
- 3. Pipeline збирає Docker-образ застосунку
- 4. Тегує його як latest і пушить у ECR
- 5. Jenkins змінює тег у values.yaml Helm-чарту (в інфра-репозиторії)
- 6. Jenkins пушить цю зміну у GitHub
- 7. Argo CD помічає оновлення в repo → запускає sync
- 8. Argo CD оновлює Deployment у кластері EKS
- 9. Kubernetes створює новий pod з новим образом із ECR
-
-Так відбувається повний CD процес.
-
-## Нотатки
-
-### Застосування Terraform
-
-Як і в попередніх завданнях:
-
- 1. Спочатку коментую бекенд у backend.tf
- 2. Виконую:
-
-```
-  terraform init
-  terraform apply
+```hcl
+module "rds" {
+  source                    = "./modules/rds"
+  name                      = "myapp-db"
+  use_aurora                = true
+  aurora_instance_count     = 2
+  ...
+}
 ```
 
- 3. Потім повертаю backend назад, роблю:
+## Пояснення змінних модуля
 
-  ```
-terraform init -reconfigure
-terraform apply
-```
+### Основні параметри для створення бази даних
 
-Іноді модуль EBS CSI Driver вантажиться не з першого разу — можна спробувати повторити.
+- **name** - імʼя інстансу або кластера.
+- **engine** - тип СУБД для звичайної RDS (postgres, mysql).
+- **engine_version** - версія бази, якщо створюється RDS instance.
+- **instance_class** - клас машини (наприклад, `db.t3.micro`).
+- **allocated_storage** - обсяг диска в ГБ (актуально лише для RDS instace).
+- **engine_cluster** - тип Aurora engine (наприклад, `aurora-postgresql` або `aurora-mysql`).
+- **engine_version_cluster** - версія Aurora (залежить від підтримуваних AWS релізів).
+- **parameter_group_family_aurora** - зазначається відповідно до engine/версії (наприклад, `aurora-postgresql15`).
 
-### Перевірка Jenkins
+### Параметри безпеки та мережі
 
-У веб-інтерфейсі Jenkins після розгортання з’явиться джоба seed-job (взята з values Jenkins).
-Натискаю Build Now, після чого можна подивитись:
+- **subnet_public_ids** - список сабнетів, які використовує БД.
+- **vpc_id** - ідентифікатор VPC.
+- **publicly_accessible** - визначає, чи доступна БД з інтернету.
+- **multi_az** - створення резервного інстансу в іншій AZ.
 
-- логи збірки
-- що було закомічено в інфра-репозиторій
-- чи з’явився новий образ у ECR
+### Parameter Group
 
-### Перегляд змін в Argo CD
+- **parameter_group_family** - група параметрів, що відповідає вибраній версії engine.
+- **parameters** - словник значень, які ляжуть у параметричну групу.
 
-У UI Argo CD можна відстежити оновлення Deployment’у.
-Після синхронізації з’являється новий pod, наприклад:
+### Архітектурні налаштування
 
-```
-django-django-3f51679132-psv3z
-```
+- **use_aurora** - якщо встановити `true`, модуль розгортає Aurora cluster; якщо `false` - створюється RDS instance.
 
-Якщо потрібно перевірити вручну:
+## Як перемикати тип СУБД
 
-```
-kubectl get pods
-kubectl logs <pod-name>
-```
+### Звичайна RDS
+
+- `use_aurora = false`
+- `engine` та `engine_version` - postgres або mysql  
+- `instance_class` - вибір розміру інстансу
+
+### Aurora
+
+- `use_aurora = true`
+- `engine_cluster` - aurora-postgresql або aurora-mysql  
+- `engine_version_cluster` - відповідна версія Aurora  
+- `aurora_instance_count` - кількість реплік
